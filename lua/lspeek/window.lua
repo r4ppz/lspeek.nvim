@@ -1,6 +1,5 @@
 local config = require("lspeek.config")
 local Preview = require("lspeek.preview")
-local keymaps = require("lspeek.keymaps")
 
 local M = {}
 
@@ -97,7 +96,7 @@ function M.create_floating(target, source_win)
   local setup_ok = win_ok
     and pcall(function()
       set_preview_win_opts(preview.win, target.buf)
-      keymaps.set_preview_keymaps(target.buf)
+      Preview.set_keymaps(target.buf)
       preview:register_autocmd()
     end)
 
@@ -107,9 +106,7 @@ function M.create_floating(target, source_win)
     end
     local last = Preview.unlock_target_buf(target.buf)
     if last then
-      for _, key in ipairs(vim.tbl_keys(config.options.keymaps)) do
-        pcall(vim.keymap.del, "n", config.options.keymaps[key], { buffer = target.buf })
-      end
+      Preview.delete_keymaps(target.buf)
     end
     vim.notify("lspeek: failed to open preview", vim.log.levels.WARN)
     return nil

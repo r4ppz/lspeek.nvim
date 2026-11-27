@@ -9,6 +9,7 @@ A small Neovim plugin to preview LSP definitions and type definitions in a stack
 ```lua
 {
   "r4ppz/lspeek.nvim",
+    -- defaults:
   opts = {
     window = {
       width = 70,
@@ -17,7 +18,9 @@ A small Neovim plugin to preview LSP definitions and type definitions in a stack
 
       -- Window-local options applied to the preview window.
       win_opts = {
-        -- Examples:
+        signcolumn = "no",
+        winbar = "",
+        -- More examples:
         -- signcolumn = "yes",
         -- number = true,
         -- relativenumber = true,
@@ -29,7 +32,7 @@ A small Neovim plugin to preview LSP definitions and type definitions in a stack
 
     -- LSP can return multiple definitions
     -- (e.g., overloaded functions or multiple clients).
-    -- false = open vim.ui.select to pick one (pairs well with a picker plugin).
+    -- false = open vim.ui.select to pick one.
     -- true  = skip the picker and preview the first result.
     select_first = false,
 
@@ -42,6 +45,10 @@ A small Neovim plugin to preview LSP definitions and type definitions in a stack
       tab = "<c-t>",     -- open target in new tab
       prev = "<c-p>",    -- go to previous preview
       next = "<c-n>",    -- go to next preview
+      -- can also take an array of keys, e.g.:
+      -- enter = { "<CR>", "o" },
+      -- to disable:
+      -- tab = false,
     },
   },
 

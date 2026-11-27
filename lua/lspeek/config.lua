@@ -4,14 +4,17 @@
 ---@field border string|string[]
 ---@field win_opts? table<string, any>
 
+---A single key, a list of keys, or `false` to disable the action.
+---@alias lspeek.Config.KeymapValue string|string[]|false
+
 ---@class lspeek.Config.Keymap
----@field close string
----@field split string
----@field vsplit string
----@field enter string
----@field tab string
----@field prev string
----@field next string
+---@field close lspeek.Config.KeymapValue
+---@field split lspeek.Config.KeymapValue
+---@field vsplit lspeek.Config.KeymapValue
+---@field enter lspeek.Config.KeymapValue
+---@field tab lspeek.Config.KeymapValue
+---@field prev lspeek.Config.KeymapValue
+---@field next lspeek.Config.KeymapValue
 
 ---@class lspeek.Config
 ---@field window? lspeek.Config.Window
