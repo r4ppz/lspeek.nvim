@@ -35,7 +35,78 @@ local stack = {}
 ---@type table<integer, lspeek.Preview.SavedBufOpts>
 local saved_buf_opts = {}
 
--- Stack lookup
+-- Private helpers
+
+---Check if a buffer is already open in any preview window.
+---@param buf integer
+---@return boolean
+local function is_buffer_in_previews(buf)
+  for _, preview in ipairs(stack) do
+    if preview.target.buf == buf then
+      return true
+    end
+  end
+  return false
+end
+
+---Open the target file in a split/vsplit/tab/edit and position the cursor.
+---@param operation "vsplit"|"split"|"tab"|"edit"
+---@param preview lspeek.Preview
+local function jump_to_target(operation, preview)
+  local target = preview.target
+
+  if operation == "vsplit" or operation == "split" then
+    vim.cmd(operation .. " " .. vim.fn.fnameescape(target.full_path))
+  elseif operation == "tab" then
+    vim.cmd("tabedit " .. vim.fn.fnameescape(target.full_path))
+  elseif operation == "edit" then
+    if vim.api.nvim_buf_get_name(0) ~= target.full_path then
+      vim.cmd("edit " .. vim.fn.fnameescape(target.full_path))
+    end
+  end
+
+  pcall(
+    vim.api.nvim_win_set_cursor,
+    vim.api.nvim_get_current_win(),
+    util.lsp_pos_to_vim_cursor(target.pos, vim.api.nvim_get_current_buf(), target.offset_encoding)
+  )
+end
+
+---Normalize a configured keymap value into a list of keys.
+---@param value lspeek.Config.KeymapValue
+---@return string[]
+local function keys(value)
+  if type(value) == "string" then
+    return { value }
+  end
+  return type(value) == "table" and value or {}
+end
+
+-- Public API
+
+-- Construction and stack
+
+---Create a preview instance from a target descriptor (not yet opened).
+---@param target lspeek.Preview.Target
+---@param source_win integer
+---@return lspeek.Preview
+function M.new(target, source_win)
+  return setmetatable({ target = target, source_win = source_win }, Preview)
+end
+
+---Push a preview instance onto the stack.
+---@param instance lspeek.Preview
+function M.push(instance)
+  table.insert(stack, instance)
+end
+
+---Number of currently stacked previews.
+---@return integer
+function M.stack_size()
+  return #stack
+end
+
+-- Lookup
 
 ---Find the preview whose window handle matches.
 ---@param win integer?
@@ -55,30 +126,6 @@ end
 function M.resolve_source_win(win)
   local preview = M.get_by_win(win)
   return preview and preview.source_win or win
-end
-
----Push a preview instance onto the stack.
----@param instance lspeek.Preview
-function M.push(instance)
-  table.insert(stack, instance)
-end
-
----Number of currently stacked previews.
----@return integer
-function M.stack_size()
-  return #stack
-end
-
----Check if a buffer is already open in any preview window.
----@param buf integer
----@return boolean
-local function is_buffer_in_previews(buf)
-  for _, preview in ipairs(stack) do
-    if preview.target.buf == buf then
-      return true
-    end
-  end
-  return false
 end
 
 -- Target buffer locking
@@ -115,15 +162,81 @@ function M.unlock_target_buf(buf)
   return true
 end
 
--- Instance lifecycle
+-- Keymaps
 
----Create a preview instance from a target descriptor (not yet opened).
----@param target lspeek.Preview.Target
----@param source_win integer
----@return lspeek.Preview
-function M.new(target, source_win)
-  return setmetatable({ target = target, source_win = source_win }, Preview)
+---Set keymaps on the preview buffer for close/split/vsplit/tab/enter/prev/next.
+---@param buf integer
+function M.set_keymaps(buf)
+  local map_opts = { buffer = buf, silent = true, nowait = true }
+
+  local actions = {
+    close = function(preview)
+      preview:close()
+    end,
+    vsplit = function(preview)
+      preview:open_target("vsplit")
+    end,
+    split = function(preview)
+      preview:open_target("split")
+    end,
+    tab = function(preview)
+      preview:open_target("tab")
+    end,
+    enter = function(preview)
+      preview:open_target("edit")
+    end,
+    prev = function(preview)
+      preview:navigate(-1)
+    end,
+    next = function(preview)
+      preview:navigate(1)
+    end,
+  }
+
+  local configured = config.options.keymaps or {}
+
+  for action, fn in pairs(actions) do
+    for _, key in ipairs(keys(configured[action])) do
+      vim.keymap.set("n", key, function()
+        local preview = M.get_by_win(vim.api.nvim_get_current_win())
+        if preview then
+          fn(preview)
+        end
+      end, map_opts)
+    end
+  end
 end
+
+---Remove all configured preview keymaps from a buffer.
+---@param buf integer
+function M.delete_keymaps(buf)
+  for _, value in pairs(config.options.keymaps or {}) do
+    for _, key in ipairs(keys(value)) do
+      pcall(vim.keymap.del, "n", key, { buffer = buf })
+    end
+  end
+end
+
+---Close all stacked previews, suppressing WinClosed events to avoid recursion.
+function M.close_all()
+  local saved_eventignore = vim.go.eventignore
+  vim.opt.eventignore:append("WinClosed")
+
+  local ok, err = pcall(function()
+    while #stack > 0 do
+      pcall(stack[#stack].close, stack[#stack])
+    end
+  end)
+
+  -- Restore the user's exact original value.
+  vim.go.eventignore = saved_eventignore
+
+  if not ok then
+    error(err, 0)
+  end
+end
+
+-- Instance methods
 
 ---Focus the source window if it is still valid.
 ---@return boolean
@@ -197,25 +310,6 @@ function Preview:close()
   end
 end
 
----Close all stacked previews, suppressing WinClosed events to avoid recursion.
-function M.close_all()
-  local saved_eventignore = vim.go.eventignore
-  vim.opt.eventignore:append("WinClosed")
-
-  local ok, err = pcall(function()
-    while #stack > 0 do
-      pcall(stack[#stack].close, stack[#stack])
-    end
-  end)
-
-  -- Restore the user's exact original value.
-  vim.go.eventignore = saved_eventignore
-
-  if not ok then
-    error(err, 0)
-  end
-end
-
 ---Navigate between stacked previews.
 ---@param direction integer  -1 for previous, 1 for next
 function Preview:navigate(direction)
@@ -234,29 +328,6 @@ function Preview:navigate(direction)
   end
 end
 
----Open the target file in a split/vsplit/tab/edit and position the cursor.
----@param operation "vsplit"|"split"|"tab"|"edit"
----@param preview lspeek.Preview
-local function jump_to_target(operation, preview)
-  local target = preview.target
-
-  if operation == "vsplit" or operation == "split" then
-    vim.cmd(operation .. " " .. vim.fn.fnameescape(target.full_path))
-  elseif operation == "tab" then
-    vim.cmd("tabedit " .. vim.fn.fnameescape(target.full_path))
-  elseif operation == "edit" then
-    if vim.api.nvim_buf_get_name(0) ~= target.full_path then
-      vim.cmd("edit " .. vim.fn.fnameescape(target.full_path))
-    end
-  end
-
-  pcall(
-    vim.api.nvim_win_set_cursor,
-    vim.api.nvim_get_current_win(),
-    util.lsp_pos_to_vim_cursor(target.pos, vim.api.nvim_get_current_buf(), target.offset_encoding)
-  )
-end
-
 ---Close previews and jump to the target from the source window.
 ---@param operation "vsplit"|"split"|"tab"|"edit"
 function Preview:open_target(operation)
@@ -265,71 +336,6 @@ function Preview:open_target(operation)
   -- This might be redundant, but eh whatever.
   self:focus_source_win()
   jump_to_target(operation, self)
-end
-
--- Keymaps
-
----Normalize a configured keymap value into a list of keys.
----@param value lspeek.Config.KeymapValue
----@return string[]
-local function keys(value)
-  if type(value) == "string" then
-    return { value }
-  end
-  return type(value) == "table" and value or {}
-end
-
----Set keymaps on the preview buffer for close/split/vsplit/tab/enter/prev/next.
----@param buf integer
-function M.set_keymaps(buf)
-  local map_opts = { buffer = buf, silent = true, nowait = true }
-
-  local actions = {
-    close = function(preview)
-      preview:close()
-    end,
-    vsplit = function(preview)
-      preview:open_target("vsplit")
-    end,
-    split = function(preview)
-      preview:open_target("split")
-    end,
-    tab = function(preview)
-      preview:open_target("tab")
-    end,
-    enter = function(preview)
-      preview:open_target("edit")
-    end,
-    prev = function(preview)
-      preview:navigate(-1)
-    end,
-    next = function(preview)
-      preview:navigate(1)
-    end,
-  }
-
-  local configured = config.options.keymaps or {}
-
-  for action, fn in pairs(actions) do
-    for _, key in ipairs(keys(configured[action])) do
-      vim.keymap.set("n", key, function()
-        local preview = M.get_by_win(vim.api.nvim_get_current_win())
-        if preview then
-          fn(preview)
-        end
-      end, map_opts)
-    end
-  end
-end
-
----Remove all configured preview keymaps from a buffer.
----@param buf integer
-function M.delete_keymaps(buf)
-  for _, value in pairs(config.options.keymaps or {}) do
-    for _, key in ipairs(keys(value)) do
-      pcall(vim.keymap.del, "n", key, { buffer = buf })
-    end
-  end
 end
 
 return M
